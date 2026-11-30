@@ -223,7 +223,8 @@ def prepare_hash_inputs(spec, specs, defaults, default_vars, config_dir,
         warning("%s: variable %s is the number %r; quote it if it is a version",
                 spec["package"], k, v)
       v = str(v)
-    variables[k] = resolve_spec_data(spec, v, defaults, branch_basename, branch_stream)
+    variables[k] = resolve_spec_data(
+      spec, v, defaults, branch_basename, branch_stream, default_vars=default_vars)
   if "source" in spec:
     spec["source"] = resolve_spec_data(spec, spec["source"], defaults, branch_basename, branch_stream)
   if "sources" in spec:
@@ -3473,6 +3474,14 @@ def doBuild(args, parser):
   overrides, taps, defaultsMeta, provider_dirs, _fetched_dirs = providers_and_defaults(
     args, packages, workDir, defaultsReader, _cli_disable, overrides, taps, defaultsMeta)
   announce_providers(_fetched_dirs)
+  build_aliases = defaultsMeta.get("build_aliases") or {}
+  if any(package in build_aliases for package in packages):
+    variables = defaultsMeta.get("variables") or {}
+    packages = [
+      build_aliases[package] % variables if package in build_aliases else package
+      for package in packages
+    ]
+    buildTargets = " ".join(packages)
   # A defaults name with no defaults-<name>.sh anywhere on the (now complete)
   # search path is a typo or a missing repository, not a flavour: say so, rather
   # than a misleading "not found"/"not compatible" later. 'release' is injected and optional.
