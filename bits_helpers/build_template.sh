@@ -290,6 +290,14 @@ function _bits_log_header() {
   echo "=================================================================="
 }
 
+_bits_recipe_logs=("$BUILDROOT/log")
+_bits_recipe_log_dir="$WORK_DIR/LOGS/$PKGNAME/$PKGHASH"
+if mkdir -p "$_bits_recipe_log_dir"; then
+  _bits_recipe_logs+=("$_bits_recipe_log_dir/log")
+else
+  echo "bits: warning: could not create $_bits_recipe_log_dir; using build log only" >&2
+fi
+
 if [[ "$CACHED_TARBALL" == "" && ! -f $BUILDROOT/log ]]; then
   echo "bits:stage:recipe"
   set -o pipefail;
@@ -301,12 +309,12 @@ if [[ "$CACHED_TARBALL" == "" && ! -f $BUILDROOT/log ]]; then
     set -x
     source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
     if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-  } 2>&1 | tee "$BUILDROOT/log"
+  } 2>&1 | tee "${_bits_recipe_logs[@]}"
   rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 elif [[ "$CACHED_TARBALL" == "" && $INCREMENTAL_BUILD_HASH != "0" && -f "$BUILDDIR/.build_succeeded" ]]; then
     echo "bits:stage:incremental"
     set -o pipefail
-    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | tee "$BUILDROOT/log"
+    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | tee "${_bits_recipe_logs[@]}"
     rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # propagate the real recipe exit code (was masked to 1)
 elif [[ "$CACHED_TARBALL" == "" ]]; then
    echo "bits:stage:recipe"
@@ -317,7 +325,7 @@ elif [[ "$CACHED_TARBALL" == "" ]]; then
      set -x
      source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
      if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-   } 2>&1 | tee "$BUILDROOT/log"
+   } 2>&1 | tee "${_bits_recipe_logs[@]}"
    rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 else
   echo "bits:stage:unpack"
@@ -633,4 +641,3 @@ fi
 # Mark the build as successful with a placeholder. Allows running incremental
 # recipe in case the package is in development mode.
 echo "${DEVEL_HASH}${DEPS_HASH}" > "$BUILDDIR/.build_succeeded"
-
