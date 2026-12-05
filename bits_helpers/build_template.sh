@@ -291,9 +291,9 @@ function _bits_log_header() {
 }
 
 _bits_recipe_logs=("$BUILDROOT/log")
-_bits_recipe_log_dir="$WORK_DIR/LOGS/$PKGNAME/$PKGHASH"
+_bits_recipe_log_dir="$WORK_DIR/LOGS"
 if mkdir -p "$_bits_recipe_log_dir"; then
-  _bits_recipe_logs+=("$_bits_recipe_log_dir/log")
+  _bits_recipe_logs+=("$_bits_recipe_log_dir/${PKGNAME}_${PKGHASH}.${EFFECTIVE_ARCHITECTURE}.log")
 else
   echo "bits: warning: could not create $_bits_recipe_log_dir; using build log only" >&2
 fi
