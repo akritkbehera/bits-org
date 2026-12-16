@@ -175,7 +175,7 @@ export RECC_PREFIX_MAP=$BUILDDIR=/recc/BUILDDIR-$PKGNAME:$INSTALLROOT=/recc/INST
 #export RECC_PREFIX_MAP=$RECC_PREFIX_MAP:$(readlink $BUILDDIR)=/recc/BUILDDIR-$PKGNAME:$(readlink $INSTALLROOT)=/recc/INSTALLROOT-$PKGNAME:$(readlink $SOURCEDIR)=/recc/SOURCEDIR-$PKGNAME
 # No point in mixing packages
 export RECC_ACTION_SALT="$PKGNAME"
-
+export SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR:$WORK_DIR"
 # Safety guards: validate WORK_DIR and PKGHASH before any destructive rm
 # operation.  An empty WORK_DIR would expand "$WORK_DIR/INSTALLROOT/$PKGHASH"
 # to "/INSTALLROOT/..." (catastrophic); an empty PKGHASH would wipe the entire
