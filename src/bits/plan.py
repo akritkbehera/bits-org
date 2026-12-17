@@ -133,7 +133,7 @@ def _private(lister, arch, pkg_hash):
 
 
 def classify(spec, arch, work_dir, sync_helper, can_list, write_store, trusted,
-             overlay=None, symlink=None):
+             overlay=None, symlink=None, defer_local_fallback=False):
   """Return (state, hash, revision) for *spec*, mirroring build_one_package.
 
   *trusted* is None (signed reuse off) or the verified {(arch, hash): sha256} map; *overlay* is a
@@ -172,6 +172,8 @@ def classify(spec, arch, work_dir, sync_helper, can_list, write_store, trusted,
         return REMOTE, h, rev
   if (spec.get("_revision_policy_hash_injected") and not write_store
       and not is_virtual_package(spec)):
+    if defer_local_fallback:
+      return BUILD, spec["remote_revision_hash"], forced or ""
     from bits.hashing import apply_local_hash_fallback
     local_hash = spec["local_revision_hash"]
     local_files = glob(os.path.join(
@@ -456,7 +458,8 @@ MAX_ROUNDS = 4          # listings made again for hashes the earlier ones change
 
 
 def plan(build_order, specs, args, work_dir, sync_helper, raw_architecture,
-         cfg, trusted_index_fn):
+         cfg, trusted_index_fn, _offline_probe=False, _offline_candidates=None,
+         _blocked_anchors=()):
   """({package: state}, packages not uploadable, whether the store was listed),
   as the build would decide. Sets each spec's hash and revision: a real build
   passes a copy of its specs, so that its own loop decides afresh."""
@@ -465,6 +468,18 @@ def plan(build_order, specs, args, work_dir, sync_helper, raw_architecture,
   from bits.arch import SHARED_ARCH
   write_store = bool(getattr(sync_helper, "write_store", ""))
   from bits.store.sync import NoRemoteSync
+
+  # An installed package may have been built with a build-only dependency's
+  # remote hash. Probe that identity before assigning local hashes to missing
+  # prerequisites; an installed package does not need them rebuilt.
+  offline_specs, offline_states = None, {}
+  if (isinstance(sync_helper, NoRemoteSync) and _offline_candidates is not None
+      and not getattr(cfg, "fetch_build_requires", False)):
+    offline_specs = copy.deepcopy(specs)
+    offline_states, _, _ = plan(build_order, offline_specs, args, work_dir,
+                                sync_helper, raw_architecture, cfg,
+                                trusted_index_fn, _offline_probe=True)
+    _offline_candidates.update(offline_specs)
 
   # None: there is no store, so nothing to check.
   can_list = None if isinstance(sync_helper, NoRemoteSync) else store_can_list(sync_helper)
@@ -501,12 +516,19 @@ def plan(build_order, specs, args, work_dir, sync_helper, raw_architecture,
   states, unuploadable = {}, set()
   for p in build_order:
     spec = specs[p]
+    if offline_states.get(p) == INSTALLED and p not in _blocked_anchors:
+      build_only = set(spec.get("build_requires") or ()) - set(spec.get("runtime_requires") or ())
+      if all(specs[dep]["hash"] == offline_specs[dep]["hash"]
+             for dep in spec.get("requires") or () if dep not in build_only):
+        spec.update(offline_specs[p])
+        states[p] = INSTALLED
+        continue
     store_hook(p, specs, args.defaults[0])
     store_hashes(p, specs, consider_relocation=(
       raw_architecture.startswith("osx") and spec.get("architecture") != SHARED_ARCH))
     state, spec["hash"], spec["revision"] = classify(
         spec, args.architecture, work_dir, lister, can_list, write_store, trusted,
-        overlay, symlink=symlink)
+        overlay, symlink=symlink, defer_local_fallback=_offline_probe)
     debug("Plan %s: %s (hash %s, candidates %s)", p, state, spec["hash"],
           ", ".join(spec["remote_hashes"]))
     states[p] = state
@@ -523,14 +545,41 @@ def decide(build_order, specs, args, work_dir, sync_helper, raw_architecture, cf
            trusted_index_fn, targets=None, build_targets=(), title=None, source=None):
   """Plan, find what is needed and print it: (rows, states, needed packages).
   With cfg.fetch_build_requires every package is needed (the old behaviour)."""
-  states, unuploadable, can_list = plan(build_order, specs, args, work_dir, sync_helper,
-                                        raw_architecture, cfg, trusted_index_fn)
-  if getattr(cfg, "fetch_build_requires", False):
-    need = set(build_order)
-  else:
-    need = needed(build_order, specs, states, targets or build_order[-1:], build_targets)
-    if not getattr(args, "initdotshFromModules", True):
-      need = sourced_needed(build_order, specs, states, need)
+  from bits.store.sync import NoRemoteSync
+  offline = isinstance(sync_helper, NoRemoteSync) and not getattr(cfg, "fetch_build_requires", False)
+  original = copy.deepcopy(specs) if offline else None
+  blocked = set()
+  for _ in range(len(build_order) + 1 if offline else 1):
+    trial, offline_candidates = (copy.deepcopy(original) if offline else specs), {}
+    states, unuploadable, can_list = plan(
+        build_order, trial, args, work_dir, sync_helper, raw_architecture, cfg,
+        trusted_index_fn, _offline_candidates=offline_candidates if offline else None,
+        _blocked_anchors=blocked)
+    if getattr(cfg, "fetch_build_requires", False):
+      need = set(build_order)
+    else:
+      need = needed(build_order, trial, states, targets or build_order[-1:], build_targets)
+      if not getattr(args, "initdotshFromModules", True):
+        need = sourced_needed(build_order, trial, states, need)
+    invalid = set()
+    for p in build_order:
+      if p in blocked or states[p] != INSTALLED or p not in offline_candidates:
+        continue
+      spec = trial[p]
+      build_only = set(spec.get("build_requires") or ()) - set(spec.get("runtime_requires") or ())
+      if any(d in need and trial[d]["hash"] != offline_candidates[d]["hash"]
+             for d in build_only):
+        invalid.add(p)
+    if not invalid:
+      break
+    blocked.update(invalid)
+  if offline:
+    for p in build_order:
+      specs[p].clear()
+      specs[p].update(trial[p])
+  for p in set(build_order) - need:
+    if p in offline_candidates and states[p] == BUILD:
+      specs[p].update(offline_candidates[p])
   rows = plan_rows(build_order, specs, states, need, unuploadable, source)
   print_plan(rows, can_list, *([title] if title else []))
   return rows, states, need

@@ -245,7 +245,10 @@ not publish its result.
 
 `--no-remote-store` disables the S3/HTTP archive tier (a `--write-store`, if
 given, is still read from). CVMFS reuse is controlled separately, by
-`--reuse-from`. The local store and build-from-source always remain.
+`--reuse-from`. The local store and build-from-source always remain. An
+installed package can still be reused when its build-only prerequisites are
+absent locally: bits checks the installed package's hash before deciding those
+prerequisites need a local build.
 
 #### Signing and verifying the archive tier
 

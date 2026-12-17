@@ -246,6 +246,99 @@ class MoreClassifyTest(ClassifyTest):
 
 
 class PlanBuildTest(unittest.TestCase):
+  def offline_plan(self, targets):
+    from bits.store.sync import NoRemoteSync
+    prereq_remote, prereq_local = "a" * 40, "b" * 40
+    gcc_remote, gcc_changed = "c" * 40, "d" * 40
+    specs = {
+      "gcc-prerequisites": _spec(package="gcc-prerequisites", version="1", requires=[]),
+      "gcc": _spec(package="gcc", version="1", requires=["gcc-prerequisites"],
+                   build_requires=["gcc-prerequisites"], runtime_requires=[]),
+      "zlib": _spec(package="zlib", version="1", requires=["gcc"],
+                    build_requires=[], runtime_requires=["gcc"]),
+    }
+    def hashes(name, all_specs, consider_relocation=False):
+      spec = all_specs[name]
+      if name == "gcc-prerequisites":
+        remote, local = prereq_remote, prereq_local
+      elif name == "gcc":
+        remote = gcc_remote if all_specs["gcc-prerequisites"]["hash"] == prereq_remote else gcc_changed
+        local = "e" * 40
+      else:
+        remote, local = "f" * 40, "1" * 40
+      spec.update(remote_revision_hash=remote, local_revision_hash=local,
+                  remote_hashes=[remote], local_hashes=[local], force_revision=remote,
+                  _revision_policy_hash_injected=True, is_devel_pkg=False)
+    with tempfile.TemporaryDirectory() as work:
+      installed = os.path.join(work, ARCH, "gcc", "1-" + gcc_remote)
+      os.makedirs(installed)
+      with open(os.path.join(installed, ".build-hash"), "w") as f:
+        f.write(gcc_remote + "\n")
+      args = SimpleNamespace(defaults=["release"], architecture=ARCH, initdotshFromModules=True)
+      cfg = SimpleNamespace(require_signed_reuse=False, reuse_overlay=None,
+                            symlink_packages_from=None, fetch_build_requires=False)
+      with patch("bits.build.run.store_hook"), patch("bits.hashing.store_hashes", side_effect=hashes), \
+           patch("bits.build.reuse_symlinks.select_symlink_package", return_value=None), \
+           patch("bits.plan.banner"):
+        rows, states, need = plan.decide(list(specs), specs, args, work, NoRemoteSync(),
+                                         "x86_64", cfg, lambda: {}, targets=targets)
+      return rows, states, need, specs, hashes
+
+  def test_offline_plan_keeps_installed_package_without_its_build_prerequisite(self):
+    rows, states, need, specs, hashes = self.offline_plan(["zlib"])
+    self.assertEqual(states["gcc"], plan.INSTALLED)
+    self.assertNotIn("gcc-prerequisites", need)
+    self.assertEqual(specs["gcc-prerequisites"]["hash"], "a" * 40)
+    plan.adopt(specs, specs, set(specs) - need)
+    hashes("gcc", specs)
+    self.assertEqual(specs["gcc"]["remote_revision_hash"], "c" * 40)
+    self.assertEqual({row[0]: row[2] for row in rows}["zlib"], plan.BUILD)
+
+  def test_offline_plan_builds_consumer_when_prerequisite_is_requested(self):
+    _, states, need, specs, _ = self.offline_plan(["zlib", "gcc-prerequisites"])
+    self.assertIn("gcc-prerequisites", need)
+    self.assertEqual(specs["gcc-prerequisites"]["hash"], "b" * 40)
+    self.assertEqual(states["gcc"], plan.BUILD)
+
+  def test_offline_installed_hash_matches_the_real_build_hash(self):
+    import copy
+    from bits.hashing import store_hashes
+    from bits.store.sync import NoRemoteSync
+    def spec(name, requires=(), build=(), runtime=()):
+      return dict(package=name, version="1", recipe=name, commit_hash="0",
+                  is_devel_pkg=False, revision_policy="hash", requires=list(requires),
+                  build_requires=list(build), runtime_requires=list(runtime))
+    original = {
+      "prerequisite": spec("prerequisite"),
+      "gcc": spec("gcc", ["prerequisite"], build=["prerequisite"]),
+      "zlib": spec("zlib", ["gcc"], runtime=["gcc"]),
+    }
+    expected = copy.deepcopy(original)
+    for p in expected:
+      store_hashes(p, expected, consider_relocation=False)
+      expected[p]["hash"] = expected[p]["remote_revision_hash"]
+    gcc_hash = expected["gcc"]["hash"]
+    with tempfile.TemporaryDirectory() as work:
+      installed = os.path.join(work, ARCH, "gcc", "1-" + gcc_hash)
+      os.makedirs(installed)
+      with open(os.path.join(installed, ".build-hash"), "w") as f:
+        f.write(gcc_hash + "\n")
+      specs = copy.deepcopy(original)
+      args = SimpleNamespace(defaults=["release"], architecture=ARCH, initdotshFromModules=True)
+      cfg = SimpleNamespace(require_signed_reuse=False, reuse_overlay=None,
+                            symlink_packages_from=None, fetch_build_requires=False)
+      with patch("bits.build.run.store_hook"), \
+           patch("bits.build.reuse_symlinks.select_symlink_package", return_value=None), \
+           patch("bits.plan.banner"):
+        _, states, need = plan.decide(list(specs), specs, args, work, NoRemoteSync(),
+                                      "x86_64", cfg, lambda: {}, targets=["zlib"])
+      self.assertEqual(states["gcc"], plan.INSTALLED)
+      self.assertNotIn("prerequisite", need)
+      actual = copy.deepcopy(original)
+      plan.adopt(actual, specs, set(specs) - need)
+      store_hashes("gcc", actual, consider_relocation=False)
+      self.assertEqual(actual["gcc"]["remote_revision_hash"], gcc_hash)
+
   def test_devel_disables_write_store_for_later_packages(self):
     import types
     specs = {"a": _spec(package="a", is_devel_pkg=True), "b": _spec(package="b", requires=["a"])}
