@@ -250,7 +250,10 @@ export SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR:$WORK_DIR"
 
 bits_enable_sccache() {
   local cache wrapper_dir original_path compiler lang var existing
-  cache=$(command -v sccache) || return 0
+  cache="$WORK_DIR/$ARCHITECTURE/external/sccache/latest/bin/sccache"
+  if [ ! -x "$cache" ]; then
+    cache=$(command -v sccache) || return 0
+  fi
   original_path=$PATH
   wrapper_dir="$BUILDROOT/.sccache-wrappers"
   mkdir -p "$wrapper_dir"
