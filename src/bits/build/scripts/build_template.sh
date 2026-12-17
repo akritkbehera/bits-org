@@ -175,7 +175,6 @@ export RECC_PREFIX_MAP=$BUILDDIR=/recc/BUILDDIR-$PKGNAME:$INSTALLROOT=/recc/INST
 #export RECC_PREFIX_MAP=$RECC_PREFIX_MAP:$(readlink $BUILDDIR)=/recc/BUILDDIR-$PKGNAME:$(readlink $INSTALLROOT)=/recc/INSTALLROOT-$PKGNAME:$(readlink $SOURCEDIR)=/recc/SOURCEDIR-$PKGNAME
 # No point in mixing packages
 export RECC_ACTION_SALT="$PKGNAME"
-export SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR:$WORK_DIR"
 # Safety guards: validate WORK_DIR and PKGHASH before any destructive rm
 # operation.  An empty WORK_DIR would expand "$WORK_DIR/INSTALLROOT/$PKGHASH"
 # to "/INSTALLROOT/..." (catastrophic); an empty PKGHASH would wipe the entire
@@ -247,6 +246,52 @@ _bits_cpath="${CPATH-}" _bits_cpath_set="${CPATH+x}"
 . "$INSTALLROOT/etc/profile.d/init.sh"
 if [ -n "$_bits_cpath_set" ]; then export CPATH="$_bits_cpath"; else unset CPATH; fi
 unset _bits_cpath _bits_cpath_set
+export SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR:$WORK_DIR"
+
+bits_enable_sccache() {
+  local cache wrapper_dir original_path compiler lang var existing
+  cache=$(command -v sccache) || return 0
+  original_path=$PATH
+  wrapper_dir="$BUILDROOT/.sccache-wrappers"
+  mkdir -p "$wrapper_dir"
+  cat > "$wrapper_dir/bits-sccache" <<'BITS_SCCACHE_WRAPPER'
+#!/bin/sh
+case "${0##*/}" in
+  bits-sccache)
+    compiler=$1
+    shift
+    case "$compiler" in
+      "$BITS_SCCACHE_WRAPPER_DIR"/*) compiler=${compiler##*/} ;;
+    esac ;;
+  *) compiler=${0##*/} ;;
+esac
+case "$compiler" in
+  /*|./*|../*) ;;
+  *) compiler=$(PATH="$BITS_SCCACHE_ORIGINAL_PATH" command -v "$compiler") || exit 127 ;;
+esac
+exec "$BITS_SCCACHE_BINARY" "$compiler" "$@"
+BITS_SCCACHE_WRAPPER
+  chmod 0755 "$wrapper_dir/bits-sccache"
+  for compiler in cc c++ gcc g++ clang clang++ amdclang amdclang++; do
+    [ ! -L "$wrapper_dir/$compiler" ] || rm "$wrapper_dir/$compiler"
+    if PATH="$original_path" command -v "$compiler" >/dev/null 2>&1; then
+      ln -sf bits-sccache "$wrapper_dir/$compiler"
+    fi
+  done
+  export BITS_SCCACHE_BINARY="$cache"
+  export BITS_SCCACHE_ORIGINAL_PATH="$original_path"
+  export BITS_SCCACHE_WRAPPER_DIR="$wrapper_dir"
+  export PATH="$wrapper_dir:$original_path"
+  for lang in C CXX HIP CUDA; do
+    var="CMAKE_${lang}_COMPILER_LAUNCHER"
+    existing=${!var-}
+    case "$existing" in
+      ""|sccache|*/sccache|*/sccache.real)
+        export "$var=$wrapper_dir/bits-sccache" ;;
+    esac
+  done
+}
+bits_enable_sccache
 
 # Add support for direnv https://github.com/direnv/direnv/
 #

@@ -2,6 +2,7 @@ Covers `bits`, `lcg.bits` (recipes), and `bits-recipe-tools`. Entries tagged **[
 
 ---
 # Unreleased
+- **[Improvement]** Generated builds use `sccache` for C/C++ compiler calls resolved through `PATH` and for CMake compiler launches when it is available; per-package wrappers avoid wrapping a CMake compiler twice.
 - **[Fix]** `bits build --no-remote-store` keeps an already installed package when only its build-only prerequisites would otherwise receive new local hashes and need rebuilding; packages needed elsewhere still use their actual local hashes.
 - **[Feature]** bits-console backend: a test-stage build's tests' output: `GET /ops/builds/{pipeline}/jobs/{job}/log?file=bits-tests.log` (the CI job keeps it; same access and redaction as `bits-build.log`), and a failure of its tests' gate is recorded per failed package from it (`/ops/failures`, source `tests`, the excerpt from each one's first error), for the console and for agents with a read token.
 - **[Change]** bits-console backend: in a workflow release, a step whose job neither certifies nor publishes (a test package's) is built and tested only: no approval, nothing published, its tests gating what follows; it still builds from the release's `release=refs/tags/…`, so it tests the released stack. It made the release refuse to start.

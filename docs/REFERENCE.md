@@ -250,6 +250,14 @@ installed package can still be reused when its build-only prerequisites are
 absent locally: bits checks the installed package's hash before deciding those
 prerequisites need a local build.
 
+When `sccache` is on `PATH`, generated package builds use it for compiler names
+resolved through `PATH` (`cc`, `c++`, `gcc`, `g++`, `clang`, `clang++`, and
+`amdclang` variants) and as the default CMake C/C++ compiler launcher. A
+recipe's explicit CMake launcher takes precedence. Compiler commands that name
+an absolute path outside CMake remain under the recipe's control. When a recipe
+sets an explicit CMake `sccache` launcher, it should also name its compiler by
+absolute path to avoid wrapping the same call twice.
+
 #### Signing and verifying the archive tier
 
 Reuse from the remote archive (tier 4) is controlled by these `bits build` options:

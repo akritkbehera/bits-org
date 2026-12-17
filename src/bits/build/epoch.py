@@ -76,7 +76,9 @@ COVERED = (
 # relocate-me.sh skips a link listed in .bits-relocate, as publish does: tarballs are unchanged.
 # build_template.sh braces ${PKGHASH} in a grep pattern (ShellCheck SC1087): the same string, unchanged.
 # build_template.sh ends a BITS_TEST_ONLY=1 build (bits build --retest) after its recipe: other builds are unchanged.
-COVERED_SHA256 = "850ce8ce6e72e851229684aec75a7792f09bea71206cd613a8e11fb5a7a99302"
+# sccache wraps compiler execution but leaves compiler arguments and package contents unchanged;
+# existing tarballs remain compatible, so BUILD_EPOCH is unchanged.
+COVERED_SHA256 = "f733cb6434f170022d16caa8629b1b53025a4beeacaadec6edcb14a009e2c86d"
 
 
 def covered_sha256(root=None):
