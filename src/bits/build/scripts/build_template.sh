@@ -317,6 +317,14 @@ bits_start_sccache() {
 }
 
 bits_enable_sccache() {
+  local pkg_key="${PKGNAME^^}"
+  pkg_key="${pkg_key//-/_}"
+  case " ${BITS_SCCACHE_EXCLUDE:-} " in
+    *" $pkg_key "*)
+      echo "bits: sccache disabled for $PKGNAME"
+      return 0
+      ;;
+  esac
   local cache wrapper_dir original_path compiler compiler_path lang var existing
   cache="$WORK_DIR/$ARCHITECTURE/external/sccache/latest/bin/sccache"
   if [ ! -x "$cache" ]; then
