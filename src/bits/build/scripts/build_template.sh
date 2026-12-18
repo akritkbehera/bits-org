@@ -246,7 +246,19 @@ _bits_cpath="${CPATH-}" _bits_cpath_set="${CPATH+x}"
 . "$INSTALLROOT/etc/profile.d/init.sh"
 if [ -n "$_bits_cpath_set" ]; then export CPATH="$_bits_cpath"; else unset CPATH; fi
 unset _bits_cpath _bits_cpath_set
-export SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR:$WORK_DIR"
+# Normalize package-specific roots before the common workspace prefix.
+SCCACHE_BASEDIRS="$BUILDDIR:$INSTALLROOT:$SOURCEDIR"
+for _bits_pkg in ${FULL_REQUIRES:-}; do
+  _bits_root_var="${_bits_pkg^^}_ROOT"
+  _bits_root_var="${_bits_root_var//-/_}"
+  [[ "$_bits_root_var" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || continue
+  _bits_pkg_root="${!_bits_root_var}"
+  if [[ "$_bits_pkg_root" = /* && -d "$_bits_pkg_root" ]]; then
+    SCCACHE_BASEDIRS="$SCCACHE_BASEDIRS:$_bits_pkg_root"
+  fi
+done
+export SCCACHE_BASEDIRS="$SCCACHE_BASEDIRS:$WORK_DIR"
+unset _bits_pkg _bits_root_var _bits_pkg_root
 
 bits_enable_sccache() {
   local cache wrapper_dir original_path compiler lang var existing
