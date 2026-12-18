@@ -261,37 +261,41 @@ export SCCACHE_BASEDIRS="$SCCACHE_BASEDIRS:$WORK_DIR"
 unset _bits_pkg _bits_root_var _bits_pkg_root
 
 bits_enable_sccache() {
-  local cache wrapper_dir original_path compiler lang var existing
+  local cache wrapper_dir original_path compiler compiler_path lang var existing
   cache="$WORK_DIR/$ARCHITECTURE/external/sccache/latest/bin/sccache"
   if [ ! -x "$cache" ]; then
-    cache=$(command -v sccache) || return 0
+    cache=$(type -P sccache) || return 0
   fi
-  original_path=$PATH
   wrapper_dir="$BUILDROOT/.sccache-wrappers"
+  original_path=$PATH
+  if [[ "$original_path" = "$wrapper_dir:"* ]]; then
+    original_path=${original_path#"$wrapper_dir:"}
+  fi
   mkdir -p "$wrapper_dir"
+  # Keep a launcher for CMake, including absolute compiler paths.
+  rm -f "$wrapper_dir/bits-sccache"
   cat > "$wrapper_dir/bits-sccache" <<'BITS_SCCACHE_WRAPPER'
 #!/bin/sh
-case "${0##*/}" in
-  bits-sccache)
-    compiler=$1
-    shift
-    case "$compiler" in
-      "$BITS_SCCACHE_WRAPPER_DIR"/*) compiler=${compiler##*/} ;;
-    esac ;;
-  *) compiler=${0##*/} ;;
+compiler=$1
+shift
+case "$compiler" in
+  "$BITS_SCCACHE_WRAPPER_DIR"/*) compiler=${compiler##*/} ;;
 esac
 case "$compiler" in
   /*|./*|../*) ;;
   *) compiler=$(PATH="$BITS_SCCACHE_ORIGINAL_PATH" command -v "$compiler") || exit 127 ;;
 esac
+export PATH="$BITS_SCCACHE_ORIGINAL_PATH"
 exec "$BITS_SCCACHE_BINARY" "$compiler" "$@"
 BITS_SCCACHE_WRAPPER
   chmod 0755 "$wrapper_dir/bits-sccache"
-  for compiler in cc c++ gcc g++ clang clang++ amdclang amdclang++; do
-    [ ! -L "$wrapper_dir/$compiler" ] || rm "$wrapper_dir/$compiler"
-    if PATH="$original_path" command -v "$compiler" >/dev/null 2>&1; then
-      ln -sf bits-sccache "$wrapper_dir/$compiler"
-    fi
+  for compiler in cc c++ gcc g++ clang clang++ nvcc hipcc amdclang amdclang++; do
+    rm -f "$wrapper_dir/$compiler"
+    compiler_path=$(PATH="$original_path" type -P "$compiler") || continue
+    # Restore the original PATH for compiler subprocesses to avoid nested wrappers.
+    printf '#!/bin/bash\nexport PATH=%%q\nexec %%q %%q "$@"\n' \
+      "$original_path" "$cache" "$compiler_path" > "$wrapper_dir/$compiler"
+    chmod 0755 "$wrapper_dir/$compiler"
   done
   export BITS_SCCACHE_BINARY="$cache"
   export BITS_SCCACHE_ORIGINAL_PATH="$original_path"
