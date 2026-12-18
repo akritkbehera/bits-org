@@ -39,6 +39,9 @@ run_hooks() {
 
 cleanup() {
   local exit_code=$?
+  if declare -F bits_stop_sccache >/dev/null; then
+    bits_stop_sccache || true
+  fi
   BITS_END_TIMESTAMP=$(date +%%s)
   BITS_DELTA_TIME=$(($BITS_END_TIMESTAMP - $BITS_START_TIMESTAMP))
   echo "bits: done building $PKGNAME-$PKGVERSION-$PKGREVISION at $BITS_START_TIMESTAMP (${BITS_DELTA_TIME} s)"
@@ -260,12 +263,66 @@ done
 export SCCACHE_BASEDIRS="$SCCACHE_BASEDIRS:$WORK_DIR"
 unset _bits_pkg _bits_root_var _bits_pkg_root
 
+# Each source build owns its server and statistics.
+bits_stop_sccache() {
+  [ -n "${_bits_sccache_pid:-}" ] || return 0
+  if kill -0 "$_bits_sccache_pid" 2>/dev/null; then
+    if [ -S "$SCCACHE_SERVER_UDS" ]; then
+      timeout 10s "$_bits_sccache_binary" --show-stats > "$BITS_PACKAGE_LOG_DIR/stats.txt" 2>> "$BITS_PACKAGE_LOG_DIR/sccache.log" || true
+      timeout 10s "$_bits_sccache_binary" --show-stats --stats-format=json > "$BITS_PACKAGE_LOG_DIR/stats.json" 2>> "$BITS_PACKAGE_LOG_DIR/sccache.log" || true
+      timeout 30s "$_bits_sccache_binary" --stop-server >> "$BITS_PACKAGE_LOG_DIR/sccache.log" 2>&1 || true
+    fi
+    kill "$_bits_sccache_pid" 2>/dev/null || true
+  fi
+  wait "$_bits_sccache_pid" 2>/dev/null || true
+  rm -f "$SCCACHE_SERVER_UDS"
+  rmdir "$_bits_sccache_dir" 2>/dev/null || true
+  unset _bits_sccache_pid
+}
+
+bits_start_sccache() {
+  local cache="$1" i
+  local LC_ALL=C
+  _bits_sccache_dir="$WORK_DIR/sccache.tmp/${PKGNAME}.${PKGHASH:0:5}"
+  local socket="$_bits_sccache_dir/s"
+  if [ "${#socket}" -gt 103 ]; then
+    echo "bits: sccache socket path too long" >&2
+    return 1
+  fi
+  mkdir -p "$WORK_DIR/sccache.tmp" || return 1
+  mkdir -m 700 "$_bits_sccache_dir" || return 1
+  unset SCCACHE_SERVER_PORT SCCACHE_START_SERVER SCCACHE_NO_DAEMON
+  export SCCACHE_SERVER_UDS="$socket"
+  export SCCACHE_CLIENT_SIDE=1 SCCACHE_IDLE_TIMEOUT=0
+  _bits_sccache_binary="$cache"
+  # Only the server needs the shared credentials file.
+  (
+    if [ -r "$WORK_DIR/../.aws-credentials" ]; then
+      export AWS_SHARED_CREDENTIALS_FILE="$WORK_DIR/../.aws-credentials"
+    fi
+    export SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1
+    exec "$cache"
+  ) > "$BITS_PACKAGE_LOG_DIR/sccache.log" 2>&1 &
+  _bits_sccache_pid=$!
+  for ((i=0; i<100; i++)); do
+    kill -0 "$_bits_sccache_pid" 2>/dev/null || break
+    if [ -S "$socket" ] && timeout 2s "$cache" --show-stats >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "bits: sccache server failed to start" >&2
+  bits_stop_sccache
+  return 1
+}
+
 bits_enable_sccache() {
   local cache wrapper_dir original_path compiler compiler_path lang var existing
   cache="$WORK_DIR/$ARCHITECTURE/external/sccache/latest/bin/sccache"
   if [ ! -x "$cache" ]; then
     cache=$(type -P sccache) || return 0
   fi
+  bits_start_sccache "$cache" || return 1
   wrapper_dir="$BUILDROOT/.sccache-wrappers"
   original_path=$PATH
   if [[ "$original_path" = "$wrapper_dir:"* ]]; then
@@ -310,7 +367,12 @@ BITS_SCCACHE_WRAPPER
     esac
   done
 }
-bits_enable_sccache
+if [ -z "$CACHED_TARBALL" ]; then
+  export BITS_PACKAGE_LOG_DIR="$WORK_DIR/../LOGS/${PKGNAME}-${PKGVERSION}_${PKGHASH}"
+  mkdir -p "$BITS_PACKAGE_LOG_DIR"
+  rm -f "$BITS_PACKAGE_LOG_DIR/stats.txt" "$BITS_PACKAGE_LOG_DIR/stats.json" "$BITS_PACKAGE_LOG_DIR/sccache.log"
+  bits_enable_sccache
+fi
 
 # Add support for direnv https://github.com/direnv/direnv/
 #
@@ -375,12 +437,12 @@ if [[ "$CACHED_TARBALL" == "" && ! -f $BUILDROOT/log ]]; then
     set -x
     source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
     if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-  } 2>&1 | tee "$BUILDROOT/log"
+  } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
   rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 elif [[ "$CACHED_TARBALL" == "" && $INCREMENTAL_BUILD_HASH != "0" && -f "$BUILDDIR/.build_succeeded" ]]; then
     echo "bits:stage:incremental"
     set -o pipefail
-    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | tee "$BUILDROOT/log"
+    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
     rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # propagate the real recipe exit code (was masked to 1)
 elif [[ "$CACHED_TARBALL" == "" ]]; then
    echo "bits:stage:recipe"
@@ -391,7 +453,7 @@ elif [[ "$CACHED_TARBALL" == "" ]]; then
      set -x
      source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
      if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-   } 2>&1 | tee "$BUILDROOT/log"
+   } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
    rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 else
   echo "bits:stage:unpack"
