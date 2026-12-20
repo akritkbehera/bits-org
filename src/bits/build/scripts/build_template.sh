@@ -300,6 +300,8 @@ bits_start_sccache() {
     if [ -r "$WORK_DIR/../.aws-credentials" ]; then
       export AWS_SHARED_CREDENTIALS_FILE="$WORK_DIR/../.aws-credentials"
     fi
+    # Log server-side cache operations and request handling.
+    export SCCACHE_LOG="${BITS_SCCACHE_SERVER_LOG:-sccache=debug}"
     export SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1
     exec "$cache"
   ) > "$BITS_PACKAGE_LOG_DIR/sccache.log" 2>&1 &
