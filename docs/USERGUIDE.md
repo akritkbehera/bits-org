@@ -810,3 +810,18 @@ See `bits overlay lcg --help`.
 - **[Cookbook](COOKBOOK.md)** — practical recipes for common tasks
 - **[Reference Manual](REFERENCE.md)** — command-line flags, recipe format, environment variables, Docker, stores, CVMFS pipeline, developer guide
 - **[Working with bits](WORKFLOWS.md)** — development-to-deployment walkthrough
+
+
+### Investigating concurrent builds with a local timeline
+
+Use `bits build --build-timeline --timeline-interval 2 <package>` on Linux.
+One local collector records host CPU, RAM, load and process trees, with package
+start/end events and observed build output. Each command that runs receives a
+standalone HTML dashboard covering its execution window and overlapping packages,
+including failed builds. With `--resource-monitoring`, the existing per-package CPU
+and memory series are included. No metrics server is required.
+
+The reports are written under `LOGS/<package>-<version>_<hash>/index.html` beside
+the work directory (override the root with `--timeline-log-dir`). Process arguments
+and build logs can contain credentials or other sensitive material: restrict
+access to these opt-in artifacts and review them before sharing.

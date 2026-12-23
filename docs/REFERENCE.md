@@ -5359,3 +5359,24 @@ The bits-console web interface, which triggers and monitors these CI builds, is 
 ---
 
 *Back to [User Guide](USERGUIDE.md) · [Cookbook](COOKBOOK.md)*
+
+
+### Local build timeline options
+
+| Flag | Meaning |
+| --- | --- |
+| `--build-timeline` | Opt-in Linux host and package timeline, independent of `--monitor` and metrics URL. |
+| `--timeline-interval SECS` | Local host and process sampling interval, positive and finite (default 2). |
+| `--timeline-log-dir PATH` | Output root, default `LOGS` beside the work directory. |
+
+The local collector keeps an indexed SQLite recording under a unique
+`timeline/<run-id>/timeline.sqlite` directory and generates one embedded HTML
+report per executed package command, even when it fails. Raw host samples use
+interval CPU counters; process CPU percentages are those reported by `ps`.
+The build output callback and any package-local `sccache.log` are observed on the
+same clock; the report retains up to 64 KiB of first/last bytes per log per
+sampling interval and marks omitted bytes. Logs and command arguments may
+contain secrets. A recent browser supporting gzip DecompressionStream is required.
+Package resource plots use absolute timestamps from `--resource-monitoring`;
+their CPU sums are core percentages and memory uses RSS (which can double-count
+shared pages). Full per-package logs may be additionally abbreviated in the report. Host sampling failures produce gaps, not build failures.

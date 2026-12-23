@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bits build timeline</title>
+<style>
+:root{color-scheme:dark;--bg:#10151e;--panel:#192230;--edge:#354154;--muted:#a9b5c7;--fg:#eaf1fa;--accent:#76b9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+main{max-width:1600px;margin:auto;padding:24px}h1{font-size:26px;margin:0 0 6px;overflow-wrap:anywhere}h2{font-size:16px;margin:0 0 12px}
+.panel,.stat{border:1px solid var(--edge);background:var(--panel);border-radius:8px;padding:14px}.panel{margin:14px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}.stat b{display:block;font-size:23px;margin-top:6px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.muted{color:var(--muted)}.small{font-size:12px}
+button,input,select{font:inherit;color:inherit;background:#111925;border:1px solid #495769;border-radius:6px;padding:8px}button:hover{border-color:var(--accent);cursor:pointer}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--accent)}#graphScroll{overflow-x:auto;border:1px solid var(--edge);border-radius:5px;margin:12px 0}
+canvas{display:block;cursor:crosshair}.logs{display:grid;grid-template-columns:1fr 1fr;gap:12px}.logs>section{min-width:0}
+pre{margin:0;max-height:440px;overflow:auto;white-space:pre;font:12px/1.5 ui-monospace,monospace;background:#101722;padding:12px;border-radius:5px}
+#active button{margin:4px 4px 0 0}.selected{color:#ffbf69}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+@media(max-width:850px){main{padding:10px}.logs{grid-template-columns:1fr}}
+</style></head>
+<body><main><h1 id="title">Build timeline</h1><p id="subtitle" class="muted">Loading embedded data…</p>
+<div id="dashboard" hidden>
+<div class="stats"><div class="stat"><span class="muted">Duration</span><b id="duration"></b></div>
+<div class="stat"><span class="muted">Peak sampled host RAM</span><b id="ram"></b></div><div class="stat"><span class="muted">Peak sampled host CPU</span><b id="cpu"></b></div>
+<div class="stat"><span class="muted">Peak sampled load (1m)</span><b id="load"></b></div>
+<div class="stat"><span class="muted">Peak concurrent packages</span><b id="concurrency"></b></div></div>
+<section class="panel"><h2>Shared resource and package timeline</h2>
+<div class="row"><button id="prev">Previous sample</button><button id="next">Next sample</button><button id="zoomIn">Zoom in</button><button id="zoomOut">Zoom out</button><button id="fit">Fit build</button></div>
+<div class="row small muted"><span><i class="dot" style="background:#ffb85a"></i>Load 1m</span><span><i class="dot" style="background:#64dba6"></i>Load 5m</span><span><i class="dot" style="background:#d991f2"></i>Load 15m</span><span>Package resource lines use the lane colors.</span></div>
+<div id="graphScroll"><canvas id="graph" aria-label="Synchronized host metrics, package resources and Gantt lanes"></canvas></div>
+<div class="row"><input id="seek" type="range" min="0" max="10000" value="0" aria-label="Selected timeline position"><span id="time" class="selected"></span></div>
+<p class="small muted" id="sample"></p>
+<div class="row"><strong>Packages active at selection</strong><span id="count" class="muted"></span></div><div id="active"></div>
+<p class="small muted">Click a graph or package lane, or move the slider. All plots share the same horizontal scroll and zoom. Host CPU is interval busy percentage; per-package CPU is summed core percentage (100% = one core). Package memory uses RSS (shared pages may be counted more than once).</p></section>
+<section class="panel"><div class="row"><h2 style="margin:0">Synchronized logs</h2><label for="focus">Package</label><select id="focus"></select><label for="window">Window</label><select id="window"><option value="5">±5 s</option><option value="10" selected>±10 s</option><option value="30">±30 s</option><option value="60">±60 s</option></select></div>
+<p class="small muted">Timestamps indicate collector observation, not exact emission time. Build output includes runner stdout/stderr. High-volume intervals contain explicit omission markers. Original logs, when available, are separate artifacts.</p>
+<div class="logs"><section><h2>Build output</h2><pre id="buildlog"></pre></section><section><h2>sccache.log</h2><pre id="cachelog"></pre></section></div></section>
+<section class="panel" id="statsPanel" hidden><h2>Final sccache statistics (report package)</h2><pre id="stats"></pre></section>
+<section class="panel"><h2>Full process tree at selected time</h2><p class="small muted" id="psCommand"></p><pre id="ps"></pre></section>
+<p class="small muted">Process arguments may contain sensitive information. Sampled process trees can miss short-lived processes; package lanes represent command execution, not subsequent store uploads.</p>
+</div></main>
+<script id="data" type="application/octet-stream">__TIMELINE_PAYLOAD__</script>
+<script>
+"use strict";
+(async function(){
+const $=id=>document.getElementById(id);
+try {
+  const bytes=Uint8Array.from(atob($("data").textContent),c=>c.charCodeAt(0));
+  const d=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+  $("data").textContent="";
+  const s=d.samples,p=d.packages,target=p.find(x=>x.id===d.target),start=d.start,end=d.end,span=Math.max(.001,end-start);
+  const palette=["#b589f5","#65aaff","#64dba6","#ffb85a","#d991f2","#5dd1dc","#f58b8b","#9bc766"];
+  p.forEach((v,i)=>{v.color=palette[i%palette.length]});
+  const utc=t=>new Date(t*1000).toISOString(),duration=t=>{const sec=Math.max(0,Math.round(t));return Math.floor(sec/3600)+":"+String(Math.floor(sec/60)%60).padStart(2,"0")+":"+String(sec%60).padStart(2,"0")};
+  const valid=v=>v!==null&&Number.isFinite(v),max=(arr,get)=>arr.reduce((v,x)=>Math.max(v,valid(get(x))?get(x):0),0);
+  const activeAt=(v,t)=>t>=v.start&&t<v.end,active=t=>p.filter(v=>activeAt(v,t));
+  const peakConcurrent=max(p,v=>active(Math.max(v.start,start)).length);
+  $("title").textContent=target.name+" "+target.version+" · build timeline";
+  $("subtitle").textContent=target.arch+" · "+target.result+" · "+target.mode+" · "+utc(start)+" → "+utc(end)+(s.some(x=>x.t<start||x.t>end)?" · nearest sample outside package window":"");
+  $("duration").textContent=duration(end-start);$("ram").textContent=s.some(x=>valid(x.memory))?(max(s,x=>x.memory)/1073741824).toFixed(2)+" GiB":"N/A";
+  $("cpu").textContent=s.some(x=>valid(x.cpu))?max(s,x=>x.cpu).toFixed(1)+"%":"N/A";
+  $("load").textContent=s.some(x=>x.load.length)?max(s,x=>x.load[0]).toFixed(2):"N/A";$("concurrency").textContent=peakConcurrent;
+  if(d.sccache_stats){$("statsPanel").hidden=false;$("stats").textContent=JSON.stringify(d.sccache_stats,null,2)}
+  p.forEach(v=>{const opt=document.createElement("option");opt.value=v.id;opt.textContent=v.name+" "+v.version;$("focus").append(opt)});
+  let chosen=start,focus=target.id,zoom=1,width=0,right=0;const left=155;
+  const c=$("graph"),sc=$("graphScroll"),ctx=c.getContext("2d");
+  const plots=[
+    {label:"Host memory (GiB)",max:Math.max(1,max(s,x=>x.memory_total/1073741824)),series:[{color:"#b589f5",rows:s,get:x=>valid(x.memory)?x.memory/1073741824:null}]},
+    {label:"Host CPU (%)",max:100,series:[{color:"#65aaff",rows:s,get:x=>x.cpu}]},
+    {label:"System load (1m/5m/15m)",max:Math.max(1,max(s,x=>x.cpus),max(s,x=>Math.max(0,...x.load)))*1.05,series:[0,1,2].map((j)=>({color:["#ffb85a","#64dba6","#d991f2"][j],rows:s,get:x=>x.load[j]}))}
+  ];
+  const psMemory=x=>x.rss;
+  if(p.some(v=>v.resources.length)){
+    plots.push({label:"Package memory (GiB)",max:Math.max(1,max(p,v=>max(v.resources,psMemory))),series:p.map(v=>({color:v.color,rows:v.resources,get:psMemory}))});
+    plots.push({label:"Package CPU (core %)",max:Math.max(100,max(p,v=>max(v.resources,x=>x.cpu))),series:p.map(v=>({color:v.color,rows:v.resources,get:x=>x.cpu}))});
+  }
+  const laneTop=plots.length*112+40,laneHeight=30,height=laneTop+p.length*laneHeight+45;
+  const X=t=>left+Math.max(0,Math.min(1,(t-start)/span))*(right-left);
+  function draw(){
+    width=Math.max(350,Math.min(10000,Math.round(sc.clientWidth*zoom)));right=width-24;
+    const dpr=Math.min(1.5,window.devicePixelRatio||1);c.width=Math.round(width*dpr);c.height=Math.round(height*dpr);c.style.width=width+"px";c.style.height=height+"px";ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.font="11px system-ui";
+    for(let j=0;j<plots.length;j++){
+      const g=plots[j],top=22+j*112,bottom=top+76,Y=v=>bottom-v/g.max*76;
+      ctx.fillStyle="#eaf1fa";ctx.textAlign="left";ctx.fillText(g.label,8,top-5);
+      for(let k=0;k<=4;k++){const a=g.max*k/4,y=Y(a);ctx.strokeStyle="#354154";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillStyle="#a9b5c7";ctx.textAlign="right";ctx.fillText(a.toFixed(g.max>100?0:1),left-8,y+4)}
+      for(const q of g.series){ctx.strokeStyle=q.color;ctx.lineWidth=1.5;ctx.beginPath();let move=true;for(const row of q.rows){const v=q.get(row);if(!valid(v)){move=true;continue}move?ctx.moveTo(X(row.t),Y(v)):ctx.lineTo(X(row.t),Y(v));move=false}ctx.stroke()}
+    }
+    ctx.fillStyle="#eaf1fa";ctx.textAlign="left";ctx.fillText("Concurrent package builds · green end = success, red = failed/aborted",8,laneTop-10);
+    p.forEach((v,j)=>{const y=laneTop+j*laneHeight;ctx.fillStyle=j%2?"#151e2a":"#202b39";ctx.fillRect(0,y,width,laneHeight-2);ctx.fillStyle="#eaf1fa";ctx.font=(v.id===focus?"bold ":"")+"11px system-ui";ctx.fillText(v.name+" "+v.version,8,y+18,left-15);
+      const a=X(v.start),b=X(v.end);ctx.globalAlpha=activeAt(v,chosen)||v.id===focus?1:.65;ctx.fillStyle=v.color;ctx.fillRect(a,y+6,Math.max(2,b-a),18);ctx.globalAlpha=1;
+      if(v.id===focus){ctx.strokeStyle="#fff";ctx.strokeRect(a+.5,y+6.5,Math.max(1,b-a-1),17)}
+      if(v.start<start){ctx.fillStyle="#fff";ctx.fillText("«",a+3,y+19)}
+      if(v.end>end){ctx.fillStyle="#fff";ctx.fillText("»",b-12,y+19)}
+      else{ctx.fillStyle=v.result==="success"?"#64dba6":"#ff7777";ctx.beginPath();ctx.arc(b,y+15,4,0,2*Math.PI);ctx.fill()}
+      for(const stage of v.stages){if(stage.t<start||stage.t>end)continue;const x=X(stage.t);ctx.strokeStyle="#111925";ctx.beginPath();ctx.moveTo(x,y+6);ctx.lineTo(x,y+24);ctx.stroke()}
+    });
+    ctx.font="11px system-ui";ctx.textAlign="center";ctx.fillStyle="#a9b5c7";const ticks=Math.max(2,Math.floor(width/150));for(let i=0;i<=ticks;i++)ctx.fillText(duration(span*i/ticks),X(start+span*i/ticks),height-14);
+    ctx.strokeStyle="#ffbf69";ctx.lineWidth=1;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(X(chosen),4);ctx.lineTo(X(chosen),height-30);ctx.stroke();ctx.setLineDash([]);
+  }
+  function nearest(t){if(!s.length)return null;let lo=0,hi=s.length-1;while(lo<hi){const mid=(lo+hi)>>1;if(s[mid].t<t)lo=mid+1;else hi=mid}return lo&&t-s[lo-1].t<s[lo].t-t?s[lo-1]:s[lo]}
+  function logs(){const v=p.find(x=>x.id===focus),win=+$("window").value;
+    for(const [name,id] of [["build.log","buildlog"],["sccache.log","cachelog"]]){
+      const chunks=v.logs.filter(x=>x.source===name&&Math.abs(x.t-chosen)<=win).map(x=>"["+utc(x.t)+"] observed\n"+x.text);
+      $(id).textContent=chunks.join("\n")||"(No new log output observed in this window)";
+    }
+  }
+  function redraw(reveal=true){
+    $("seek").value=Math.round((chosen-start)/span*10000);$("focus").value=focus;$("time").textContent=utc(chosen)+" · +"+duration(chosen-start);
+    const a=active(chosen);$("count").textContent=a.length+" / "+p.length;$("active").replaceChildren();
+    a.forEach(v=>{const b=document.createElement("button"),dot=document.createElement("i");dot.className="dot";dot.style.background=v.color;const stage=v.stages.filter(x=>x.t<=chosen).pop();b.append(dot, v.name+(stage?" · "+stage.stage:""));b.onclick=()=>{focus=v.id;redraw(false)};$("active").append(b)});
+    if(!a.length)$("active").textContent="No active packages at this time";
+    const snap=nearest(chosen);$("sample").textContent=snap?"Nearest host sample: "+utc(snap.t)+" · "+(valid(snap.cpu)?snap.cpu.toFixed(1)+"% CPU":"CPU N/A")+" · "+(valid(snap.memory)?(snap.memory/1073741824).toFixed(2)+" GiB RAM":"RAM N/A")+" · load "+snap.load.join(" / "):"No host sample recorded";
+    $("psCommand").textContent="ps -ww -u <build user> -o pid,ppid,rss,%mem,%cpu,etime,args --forest";
+    $("ps").textContent=snap&&snap.ps?snap.ps:"No process snapshot available";
+    logs();draw();if(reveal&&(X(chosen)<sc.scrollLeft+30||X(chosen)>sc.scrollLeft+sc.clientWidth-30))sc.scrollLeft=Math.max(0,X(chosen)-sc.clientWidth/2);
+  }
+  function choose(t){chosen=Math.min(end,Math.max(start,t));redraw()}
+  $("seek").oninput=e=>choose(start+span*(+e.target.value/10000));
+  $("prev").onclick=()=>{const v=s.filter(x=>x.t<chosen).pop();choose(v?v.t:start)};
+  $("next").onclick=()=>{const v=s.find(x=>x.t>chosen);choose(v?v.t:end)};
+  $("focus").onchange=e=>{focus=e.target.value;redraw(false)};$("window").onchange=logs;
+  c.onclick=e=>{const r=c.getBoundingClientRect(),lane=Math.floor((e.clientY-r.top-laneTop)/laneHeight);if(lane>=0&&lane<p.length)focus=p[lane].id;choose(start+span*Math.max(0,Math.min(1,(e.clientX-r.left-left)/(right-left))))};
+  function zoomTo(z){zoom=Math.max(1,Math.min(16,z));draw();sc.scrollLeft=Math.max(0,X(chosen)-sc.clientWidth/2)}
+  $("zoomIn").onclick=()=>zoomTo(zoom*2);$("zoomOut").onclick=()=>zoomTo(zoom/2);$("fit").onclick=()=>zoomTo(1);
+  window.addEventListener("resize",()=>redraw());$("dashboard").hidden=false;redraw();
+} catch(e){$("subtitle").textContent="Unable to open timeline: "+e.message+". Use a current browser with gzip DecompressionStream support."}
+})();
+</script></body></html>

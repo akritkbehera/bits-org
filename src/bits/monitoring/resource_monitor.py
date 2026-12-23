@@ -5,7 +5,7 @@
 import subprocess
 from threading import Thread
 from json import dump as json_dump
-from time import time, sleep
+from time import time, sleep, time_ns
 
 # Third-party
 import psutil
@@ -103,6 +103,7 @@ def monitor_stats(p_id, stats_file_name):
       sleep(SAMPLE_INTERVAL)
       continue
     stats["time"] = int(time() - stime)
+    stats["timestamp_ns"] = time_ns()
     data.append(stats)
   with open(stats_file_name, "w") as sf:
     json_dump(data, sf)

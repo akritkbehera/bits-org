@@ -788,3 +788,17 @@ grep -rl g77 . | xargs --no-run-if-empty sed -i 's/\bg77\b/gfortran/g'
 ---
 
 *Back to [User Guide](USERGUIDE.md) · [Reference Manual](REFERENCE.md)*
+
+
+### Publish interactive build timelines in CI
+
+```bash
+bits build --build-timeline --timeline-interval 2 --resource-monitoring MyPackage
+```
+
+Archive `LOGS/**/index.html` and, if desired, `LOGS/timeline/**/timeline.sqlite`
+in the CI cleanup or always-run artifact step. Each HTML file is self-contained,
+including compressed data, and can be opened in a current browser; it needs no
+Grafana or JavaScript CDN. When serving it from S3, serve it as HTML on a separate
+artifact origin. The process trees and logs may contain sensitive information;
+keep artifact access restricted.

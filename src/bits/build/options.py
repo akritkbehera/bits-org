@@ -519,6 +519,12 @@ def add_build_arguments(subparsers, ctx):
   build_parser.add_argument("--no-resource-monitoring", dest="resourceMonitoring",
                             action="store_const", const=False,
                             help="Disable per-package resource monitoring even when --builders > 1.")
+  build_parser.add_argument("--build-timeline", dest="buildTimeline", action="store_true",
+                            help="Record a local build timeline and generate interactive package HTML reports (Linux).")
+  build_parser.add_argument("--timeline-interval", dest="timelineInterval", type=float, default=2.0,
+                            metavar="SECS", help="Local timeline sampling interval (default: 2 seconds).")
+  build_parser.add_argument("--timeline-log-dir", dest="timelineLogDir", default=None, metavar="PATH",
+                            help="Timeline output root (default: LOGS beside the work directory).")
   build_parser.add_argument("--resources", dest="resources", default=None,
                             help="JSON files containing resources utilization of packages.")
   build_parser.add_argument("--auto-resources", dest="autoResources", action="store_true",

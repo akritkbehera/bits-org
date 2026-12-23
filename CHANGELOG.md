@@ -3,6 +3,8 @@ Covers `bits`, `lcg.bits` (recipes), and `bits-recipe-tools`. Entries tagged **[
 ---
 # Unreleased
 
+- **[Feature]** Opt-in `--build-timeline` generates standalone per-package build reports with synchronized host CPU, memory, load, concurrent package lanes, logs and process snapshots.
+
 # 0.9.0 — 2026-12-22
 
 A release of `dev` after 0.8.3. The console's backend and orchestrator leave bits: `console-backend/` is now bits-console's `backend/`, with its history, and a service builds it from a bits-console checkout with bits from a bits checkout (bits-services: `BITS_CONSOLE_SRC` beside `BITS_SRC`); `tests/test_console_api.py` keeps the bits names it uses. **`no_revision: true`** makes a version name one build (issue #154). `bits status` reports what `bits build` plans (issue #193); the s3cmd store records the stored tarball's sha256 in the build manifest (#198); `bits rpm` takes an RPM's License, Summary and URL from the recipe (#199). The hash computation is unchanged; with `revision_policy: hash` and no write store, a package takes its local hash only when it is built (issue #193).

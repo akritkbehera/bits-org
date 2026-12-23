@@ -773,8 +773,13 @@ def run_build_command(scheduler, p, specs, args, build_command, cached_tarball, 
   _output = deque(maxlen=400)        # the end of the build script's output
   _recipe_ran = []                   # BUILD/<pkg>-latest/log is this run's once the recipe ran
 
+  timeline = getattr(args, "_build_timeline", None)
+  timeline_key = None
+
   def _printer(fmt, *a):
     line = fmt % a if a else fmt
+    if timeline is not None:
+      timeline.output(timeline_key, line)
     _output.append(line)
     if line.strip() in ("bits:stage:recipe", "bits:stage:incremental"):
       _recipe_ran.append(True)
@@ -788,16 +793,24 @@ def run_build_command(scheduler, p, specs, args, build_command, cached_tarball, 
     _env = credential_free_env()
     _env.update((n, os.environ[n]) for n in cli_environment(getattr(args, "environment", []))[1]
                 if n in os.environ)
+  timeline_exit = None
+  timeline_aborted = True
+  if timeline is not None:
+    resource_file = join(script_dir, p + ".json") if args.resourceMonitoring else None
+    timeline_key = timeline.package_started(spec, _arch, resource_file, bool(cached_tarball))
   try:
     if args.resourceMonitoring:
       err = run_monitor_on_command(build_command, "{}/{}.json".format(script_dir, p), printer=_printer,
                                    env=_env)
     else:
       err = execute(build_command, printer=_printer, env=_env)
+    timeline_exit, timeline_aborted = err, False
   except BaseException:
     progress.end(error=True)
     raise
   finally:
+    if timeline is not None:
+      timeline.package_finished(timeline_key, timeline_exit, aborted=timeline_aborted)
     _bits_monitor.note_build(p, getattr(args, "architecture", ""), False)
     if nice_ladder is not None:
       nice_ladder.release(nice_token)
@@ -2688,6 +2701,8 @@ def bits_build(args, parser):
   if getattr(args, "runTests", False):     # no summary of an earlier run for CI to take
     from bits.build.test_results import forget_summary
     forget_summary(args.workDir)
+  from bits.monitoring.timeline import start_timeline
+  args._build_timeline = start_timeline(args, work_dir)
   try:
     while build_order:
       build_one_package(build_order.pop(0), ctx)
@@ -2700,6 +2715,9 @@ def bits_build(args, parser):
     # for every one (a pool worker drains its queue before it stops).
     for _f in _prefetch_futures:
       _f.cancel()
+    if args._build_timeline is not None:
+      args._build_timeline.finish()
+      args._build_timeline = None
 
   # Every package built or reused: the build's progress says it is done (monitoring/commit_status.py).
   try:

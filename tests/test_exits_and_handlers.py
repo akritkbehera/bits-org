@@ -42,7 +42,9 @@ BROAD = {
   "cvmfs/catalog.py": 2, "cvmfs/import_cmd.py": 1, "cvmfs/inspection.py": 1,
   "cvmfs/preload.py": 3, "cvmfs/publish.py": 9, "cvmfs/release.py": 3, "cvmfs/stage.py": 5,
   "cvmfs/stage_cmd.py": 4, "files.py": 1, "manifest.py": 5, "monitoring/beacon.py": 2,
-  "monitoring/commit_status.py": 2, "monitoring/host.py": 10, "overlay/__init__.py": 1,
+  "monitoring/commit_status.py": 2, "monitoring/host.py": 10,
+  # Timeline recording and report generation are best-effort; fd cleanup re-raises.
+  "monitoring/timeline.py": 8, "monitoring/timeline_report.py": 1, "overlay/__init__.py": 1,
   "plan.py": 3, "publish.py": 10, "recipes/packages.py": 1, "recipes/reader.py": 3,
   "recipes/repo_provider.py": 5, "status.py": 2, "store/bits_store_sync.py": 3,
   "store/checksum_store.py": 1, "store/command.py": 13, "store/gc.py": 1, "store/login.py": 1,
