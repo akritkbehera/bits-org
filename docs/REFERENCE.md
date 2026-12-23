@@ -5376,7 +5376,9 @@ interval CPU counters; process CPU percentages are those reported by `ps`.
 The build output callback and any package-local `sccache.log` are observed on the
 same clock; the report retains up to 64 KiB of first/last bytes per log per
 sampling interval and marks omitted bytes. Logs and command arguments may
-contain secrets. A recent browser supporting gzip DecompressionStream is required.
+contain secrets. The build output has Maximize/Restore controls for an expanded,
+scrollable view; the process tree appears above the logs. A recent browser
+supporting gzip DecompressionStream is required.
 Package resource plots use absolute timestamps from `--resource-monitoring`;
 their CPU sums are core percentages and memory uses RSS (which can double-count
 shared pages). Full per-package logs may be additionally abbreviated in the report. Host sampling failures produce gaps, not build failures.

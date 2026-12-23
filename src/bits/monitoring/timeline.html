@@ -10,7 +10,8 @@ main{max-width:1600px;margin:auto;padding:24px}h1{font-size:26px;margin:0 0 6px;
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.muted{color:var(--muted)}.small{font-size:12px}
 button,input,select{font:inherit;color:inherit;background:#111925;border:1px solid #495769;border-radius:6px;padding:8px}button:hover{border-color:var(--accent);cursor:pointer}
 input[type=range]{flex:1;min-width:120px;accent-color:var(--accent)}#graphScroll{overflow-x:auto;border:1px solid var(--edge);border-radius:5px;margin:12px 0}
-canvas{display:block;cursor:crosshair}.logs{display:grid;grid-template-columns:1fr 1fr;gap:12px}.logs>section{min-width:0}
+canvas{display:block;cursor:crosshair}.logs{display:grid;grid-template-columns:1fr 1fr;gap:12px}.logs>section{min-width:0}.log-heading{justify-content:space-between;margin-bottom:12px}.log-heading h2{margin:0}
+.logs.build-expanded{grid-template-columns:1fr}.logs.build-expanded #buildlog{height:75vh;max-height:none}
 pre{margin:0;max-height:440px;overflow:auto;white-space:pre;font:12px/1.5 ui-monospace,monospace;background:#101722;padding:12px;border-radius:5px}
 #active button{margin:4px 4px 0 0}.selected{color:#ffbf69}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
 @media(max-width:850px){main{padding:10px}.logs{grid-template-columns:1fr}}
@@ -29,11 +30,11 @@ pre{margin:0;max-height:440px;overflow:auto;white-space:pre;font:12px/1.5 ui-mon
 <p class="small muted" id="sample"></p>
 <div class="row"><strong>Packages active at selection</strong><span id="count" class="muted"></span></div><div id="active"></div>
 <p class="small muted">Click a graph or package lane, or move the slider. All plots share the same horizontal scroll and zoom. Host CPU is interval busy percentage; per-package CPU is summed core percentage (100% = one core). Package memory uses RSS (shared pages may be counted more than once).</p></section>
+<section class="panel"><h2>Full process tree at selected time</h2><p class="small muted" id="psCommand"></p><pre id="ps"></pre></section>
 <section class="panel"><div class="row"><h2 style="margin:0">Synchronized logs</h2><label for="focus">Package</label><select id="focus"></select><label for="window">Window</label><select id="window"><option value="5">±5 s</option><option value="10" selected>±10 s</option><option value="30">±30 s</option><option value="60">±60 s</option></select></div>
 <p class="small muted">Timestamps indicate collector observation, not exact emission time. Build output includes runner stdout/stderr. High-volume intervals contain explicit omission markers. Original logs, when available, are separate artifacts.</p>
-<div class="logs"><section><h2>Build output</h2><pre id="buildlog"></pre></section><section><h2>sccache.log</h2><pre id="cachelog"></pre></section></div></section>
+<div class="logs" id="logPanels"><section><div class="row log-heading"><h2 id="buildlogHeading">Build output</h2><button id="maximizeBuildLog" type="button" aria-controls="buildlog" aria-expanded="false">Maximize</button></div><pre id="buildlog" tabindex="0" aria-labelledby="buildlogHeading"></pre></section><section><h2>sccache.log</h2><pre id="cachelog"></pre></section></div></section>
 <section class="panel" id="statsPanel" hidden><h2>Final sccache statistics (report package)</h2><pre id="stats"></pre></section>
-<section class="panel"><h2>Full process tree at selected time</h2><p class="small muted" id="psCommand"></p><pre id="ps"></pre></section>
 <p class="small muted">Process arguments may contain sensitive information. Sampled process trees can miss short-lived processes; package lanes represent command execution, not subsequent store uploads.</p>
 </div></main>
 <script id="data" type="application/octet-stream">__TIMELINE_PAYLOAD__</script>
@@ -96,6 +97,11 @@ try {
     ctx.strokeStyle="#ffbf69";ctx.lineWidth=1;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(X(chosen),4);ctx.lineTo(X(chosen),height-30);ctx.stroke();ctx.setLineDash([]);
   }
   function nearest(t){if(!s.length)return null;let lo=0,hi=s.length-1;while(lo<hi){const mid=(lo+hi)>>1;if(s[mid].t<t)lo=mid+1;else hi=mid}return lo&&t-s[lo-1].t<s[lo].t-t?s[lo-1]:s[lo]}
+  $("maximizeBuildLog").onclick=()=>{
+    const expanded=$("logPanels").classList.toggle("build-expanded");
+    $("maximizeBuildLog").textContent=expanded?"Restore":"Maximize";
+    $("maximizeBuildLog").setAttribute("aria-expanded",String(expanded));
+  };
   function logs(){const v=p.find(x=>x.id===focus),win=+$("window").value;
     for(const [name,id] of [["build.log","buildlog"],["sccache.log","cachelog"]]){
       const chunks=v.logs.filter(x=>x.source===name&&Math.abs(x.t-chosen)<=win).map(x=>"["+utc(x.t)+"] observed\n"+x.text);

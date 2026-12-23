@@ -799,6 +799,7 @@ bits build --build-timeline --timeline-interval 2 --resource-monitoring MyPackag
 Archive `LOGS/**/index.html` and, if desired, `LOGS/timeline/**/timeline.sqlite`
 in the CI cleanup or always-run artifact step. Each HTML file is self-contained,
 including compressed data, and can be opened in a current browser; it needs no
-Grafana or JavaScript CDN. When serving it from S3, serve it as HTML on a separate
+Grafana or JavaScript CDN. The process tree is directly below the timeline, and
+Maximize expands the scrollable build output. When serving it from S3, serve it as HTML on a separate
 artifact origin. The process trees and logs may contain sensitive information;
 keep artifact access restricted.

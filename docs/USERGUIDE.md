@@ -819,7 +819,9 @@ One local collector records host CPU, RAM, load and process trees, with package
 start/end events and observed build output. Each command that runs receives a
 standalone HTML dashboard covering its execution window and overlapping packages,
 including failed builds. With `--resource-monitoring`, the existing per-package CPU
-and memory series are included. No metrics server is required.
+and memory series are included. No metrics server is required. The selected-time
+process tree sits above the synchronized logs; use Maximize or Restore to resize
+the scrollable build output without changing the selected time.
 
 The reports are written under `LOGS/<package>-<version>_<hash>/index.html` beside
 the work directory (override the root with `--timeline-log-dir`). Process arguments

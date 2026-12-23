@@ -3,6 +3,8 @@ Covers `bits`, `lcg.bits` (recipes), and `bits-recipe-tools`. Entries tagged **[
 ---
 # Unreleased
 
+- **[Improvement]** Build timeline reports place the selected process tree above the synchronized logs and let users maximize and restore the scrollable build output.
+
 - **[Feature]** Opt-in `--build-timeline` generates standalone per-package build reports with synchronized host CPU, memory, load, concurrent package lanes, logs and process snapshots.
 
 # 0.9.0 — 2026-12-22
