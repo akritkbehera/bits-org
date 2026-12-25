@@ -263,14 +263,19 @@ done
 export SCCACHE_BASEDIRS="$SCCACHE_BASEDIRS:$WORK_DIR"
 unset _bits_pkg _bits_root_var _bits_pkg_root
 
+# Timestamp human-readable logs in UTC; keep machine-readable JSON unchanged.
+bits_timestamp() {
+  TZ=UTC ts '%%Y-%%m-%%dT%%H:%%M:%%.S'
+}
+
 # Each source build owns its server and statistics.
 bits_stop_sccache() {
   [ -n "${_bits_sccache_pid:-}" ] || return 0
   if kill -0 "$_bits_sccache_pid" 2>/dev/null; then
     if [ -S "$SCCACHE_SERVER_UDS" ]; then
-      timeout 10s "$_bits_sccache_binary" --show-stats > "$BITS_PACKAGE_LOG_DIR/stats.txt" 2>> "$BITS_PACKAGE_LOG_DIR/sccache.log" || true
-      timeout 10s "$_bits_sccache_binary" --show-stats --stats-format=json > "$BITS_PACKAGE_LOG_DIR/stats.json" 2>> "$BITS_PACKAGE_LOG_DIR/sccache.log" || true
-      timeout 30s "$_bits_sccache_binary" --stop-server >> "$BITS_PACKAGE_LOG_DIR/sccache.log" 2>&1 || true
+      timeout 10s "$_bits_sccache_binary" --show-stats 2> >(bits_timestamp >> "$BITS_PACKAGE_LOG_DIR/sccache.log") | bits_timestamp > "$BITS_PACKAGE_LOG_DIR/stats.txt" || true
+      timeout 10s "$_bits_sccache_binary" --show-stats --stats-format=json > "$BITS_PACKAGE_LOG_DIR/stats.json" 2> >(bits_timestamp >> "$BITS_PACKAGE_LOG_DIR/sccache.log") || true
+      timeout 30s "$_bits_sccache_binary" --stop-server 2>&1 | bits_timestamp >> "$BITS_PACKAGE_LOG_DIR/sccache.log" || true
     fi
     kill "$_bits_sccache_pid" 2>/dev/null || true
   fi
@@ -304,7 +309,7 @@ bits_start_sccache() {
     export SCCACHE_LOG="${BITS_SCCACHE_SERVER_LOG:-sccache=debug}"
     export SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1
     exec "$cache"
-  ) > "$BITS_PACKAGE_LOG_DIR/sccache.log" 2>&1 &
+  ) > >(bits_timestamp >> "$BITS_PACKAGE_LOG_DIR/sccache.log") 2>&1 &
   _bits_sccache_pid=$!
   for ((i=0; i<100; i++)); do
     kill -0 "$_bits_sccache_pid" 2>/dev/null || break
@@ -380,6 +385,7 @@ BITS_SCCACHE_WRAPPER
 if [ -z "$CACHED_TARBALL" ]; then
   export BITS_PACKAGE_LOG_DIR="$WORK_DIR/../LOGS/${PKGNAME}-${PKGVERSION}_${PKGHASH}"
   mkdir -p "$BITS_PACKAGE_LOG_DIR"
+  command -v ts >/dev/null 2>&1 || { echo "bits: ts (moreutils) is required for package logging" >&2; exit 1; }
   rm -f "$BITS_PACKAGE_LOG_DIR/stats.txt" "$BITS_PACKAGE_LOG_DIR/stats.json" "$BITS_PACKAGE_LOG_DIR/sccache.log"
   bits_enable_sccache
 fi
@@ -447,12 +453,12 @@ if [[ "$CACHED_TARBALL" == "" && ! -f $BUILDROOT/log ]]; then
     set -x
     source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
     if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-  } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
+  } 2>&1 | bits_timestamp | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
   rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 elif [[ "$CACHED_TARBALL" == "" && $INCREMENTAL_BUILD_HASH != "0" && -f "$BUILDDIR/.build_succeeded" ]]; then
     echo "bits:stage:incremental"
     set -o pipefail
-    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
+    { _bits_log_header; (%(incremental_recipe)s); } 2>&1 | bits_timestamp | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
     rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # propagate the real recipe exit code (was masked to 1)
 elif [[ "$CACHED_TARBALL" == "" ]]; then
    echo "bits:stage:recipe"
@@ -463,7 +469,7 @@ elif [[ "$CACHED_TARBALL" == "" ]]; then
      set -x
      source "$WORK_DIR/SPECS/$PKGPATH/$PKGNAME.sh"
      if [[ $(type -t Run) == function ]]; then Run "$@"; fi
-   } 2>&1 | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
+   } 2>&1 | bits_timestamp | tee "$BUILDROOT/log" "$BITS_PACKAGE_LOG_DIR/build.log"
    rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || exit "$rc"   # read PIPESTATUS[0] BEFORE any command clobbers it
 else
   echo "bits:stage:unpack"
